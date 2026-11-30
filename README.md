@@ -1,3 +1,7 @@
+[![make.fun · best-physics-sandbox-game-20261129-0300](https://make.fun/badge/best-physics-sandbox-game-20261129-0300.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300?utm_source=github&utm_medium=readme&utm_campaign=best-physics-sandbox-game-20261129-0300)
+[![rank](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/DLiiMaGaming/physics-sandbox-20261129/rank.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-physics-sandbox-game-20261129-0300)
+[![reward](https://make.fun/badge/best-physics-sandbox-game-20261129-0300/DLiiMaGaming/physics-sandbox-20261129/reward.svg)](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300?utm_source=github&utm_medium=readme&utm_campaign=best-physics-sandbox-game-20261129-0300)
+
 # Rubble Yard — a physics sandbox game
 
 Build, break, rebuild. Rubble Yard is a 2D physics sandbox that runs
@@ -40,8 +44,9 @@ and freezes it for the shot).
 
 ## Entry
 
-This repository is an entry for make.fun's "Make the best physics sandbox
-game" bounty (`best-physics-sandbox-game-20261129-0300`). `main.ts` hands
+This repository is an entry for [make.fun's "Make the best physics sandbox
+game" bounty](https://make.fun/bounty/best-physics-sandbox-game-20261129-0300)
+(`best-physics-sandbox-game-20261129-0300`). `main.ts` hands
 the game in: it copies `game/` and `screenshots/` to `/output` and writes
 `/output/dossier.json` with the kit's `vendor/makefun-game.ts` library.
 
