@@ -91,6 +91,8 @@ export class World {
     this.iterations = 12; // constraint solver passes per step (stiff towers need them)
     this.wind = 0; // horizontal wind force, px/s^2, set by the player
     this.paused = false;
+    this.gap = null; // {x0, x1} in bridge mode: a real hole in the ground;
+    // null elsewhere. Particles over the gap fall into the water below.
     this.events = []; // {type:'break'|'impact'|'explode', x, y, strength, ...}
     this.stats = { breaks: 0, impacts: 0, explosions: 0 };
     this.gravityScale = 1;
@@ -226,7 +228,11 @@ function collideParticles(world) {
   // Ground + walls.
   for (const p of ps) {
     if (p.fixed) continue;
-    const floor = world.groundY - p.radius;
+    // In bridge mode the gap is a real hole: a particle over it falls into
+    // the water and sinks to the water floor (groundY + 100) instead of
+    // rolling on invisible ground. Elsewhere the floor is the grass line.
+    const overGap = world.gap && p.x > world.gap.x0 && p.x < world.gap.x1;
+    const floor = overGap ? world.groundY + 100 - p.radius : world.groundY - p.radius;
     if (p.y > floor) {
       const impact = p.y - p.py; // how fast it hit, for sound + dust
       p.y = floor;

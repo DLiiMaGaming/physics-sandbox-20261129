@@ -68,7 +68,7 @@ export const PART_CATALOG = [
   { id: 'wheel', name: 'Wheel', key: '4', cost: 3, tip: 'Rolls downhill. Pin it under a beam to make a cart.', builder: 'wheel', material: 'rubber' },
   { id: 'spring', name: 'Spring', key: '5', cost: 3, tip: 'Bouncy link. Drag between two points to join them with a spring.', builder: 'spring', material: 'steel' },
   { id: 'rope', name: 'Rope', key: '6', cost: 1, tip: 'Holds when pulled, goes slack when pushed. Hang things from it.', builder: 'rope', material: 'cloth' },
-  { id: 'balloon', name: 'Balloon', key: '7', cost: 3, tip: 'Lifts light loads. Tie it on with a rope to float a structure.', builder: 'balloon', material: 'cloth' },
+  { id: 'balloon', name: 'Balloon', key: '7', cost: 3, tip: 'Floats up. Tie it on with a rope to lift light things — one balloon will not lift a beam.', builder: 'balloon', material: 'cloth' },
   { id: 'ball', name: 'Steel Ball', key: '8', cost: 2, tip: 'A heavy ball. Drop it from high up and watch things fall apart.', builder: 'ball', material: 'iron' },
   { id: 'bomb', name: 'Powder Keg', key: '9', cost: 5, tip: 'Explodes on a hard hit. One keg clears a whole wall.', builder: 'bomb', material: 'iron' },
   { id: 'wrecker', name: 'Wrecking Ball', key: '0', cost: 6, tip: 'A crane ball on a chain. Swing it into the tower.', builder: 'wrecker', material: 'iron' },
@@ -83,25 +83,32 @@ function makeParticle(x, y, material, radius = 5) {
   return new Particle(x, y, MATERIALS[material].density, radius);
 }
 
-/** A beam between two points: five particles along its length (so wheels roll
- *  smoothly over it), rigid joints that can snap, and an end-to-end tie. */
+/** A beam between two points: particles along its length (so wheels roll
+ *  smoothly over it), rigid joints that can snap, and an end-to-end tie.
+ *  Particle spacing stays ~12 px no matter the length (v2): a 220 px beam
+ *  built from 7 particles has 36 px gaps that a wheel falls straight
+ *  through, so the count scales with length (7 for a short beam, ~19 for
+ *  a full-span one). */
 export function buildBeam(x1, y1, x2, y2, material, thickness = 10) {
   const len = Math.hypot(x2 - x1, y2 - y1);
   const body = new Body('beam', material);
+  const n = Math.min(25, Math.max(7, Math.ceil(len / 12) + 1));
   const pts = [];
-  for (let i = 0; i < 7; i++) {
-    const t = i / 6;
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1);
     pts.push(makeParticle(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, material, thickness / 2));
   }
   body.particles = pts;
   const br = MATERIALS[material].breakStrain;
   const link = (a, b, k = 1) => new Constraint(a, b, 'rigid', k, br);
-  body.constraints = [
-    link(pts[0], pts[1]), link(pts[1], pts[2]), link(pts[2], pts[3]),
-    link(pts[3], pts[4]), link(pts[4], pts[5]), link(pts[5], pts[6]),
-    link(pts[0], pts[6], 0.6),
-    link(pts[0], pts[3], 0.8), link(pts[3], pts[6], 0.8),
-  ];
+  body.constraints = [];
+  for (let i = 0; i < n - 1; i++) body.constraints.push(link(pts[i], pts[i + 1]));
+  const mid = Math.floor((n - 1) / 2);
+  body.constraints.push(
+    link(pts[0], pts[n - 1], 0.6),
+    link(pts[0], pts[mid], 0.8),
+    link(pts[mid], pts[n - 1], 0.8),
+  );
   body.length = len;
   body.thickness = thickness;
   return body;

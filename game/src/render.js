@@ -127,6 +127,20 @@ export class Renderer {
     ctx.lineTo(880, 130);
     ctx.lineTo(700, 130);
     ctx.stroke();
+    // If a wrecker hangs from an anchor away from the drawn jib (the
+    // collapse scene anchors at 760,110), extend the jib to meet it so
+    // the chain never hangs from empty sky (v2).
+    for (const b of game.world.bodies) {
+      if (b.kind !== 'wrecker' || b.dead) continue;
+      const a = b.particles[0];
+      if (Math.hypot(a.x - 880, a.y - 130) > 30) {
+        ctx.beginPath();
+        ctx.moveTo(880, 130);
+        ctx.lineTo(a.x, a.y);
+        ctx.stroke();
+      }
+      break;
+    }
     ctx.fillStyle = '#e2574c';
     ctx.fillRect(862, 96, 36, 26);
     ctx.fillStyle = '#3a3f47';

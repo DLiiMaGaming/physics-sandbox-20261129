@@ -2,7 +2,7 @@
 // the scrap budget, the score, and the demo scenes the screenshots use.
 // One job: know what is in the yard and whether the player is winning.
 
-import { World, seededRandom, Constraint } from './physics.js';
+import { World, seededRandom, Constraint, GRAVITY } from './physics.js';
 import {
   buildBeam, buildBlock, buildWheel, buildSpring, buildRope, buildBalloon,
   buildBall, buildBomb, buildWrecker, buildCrate, buildPartFromDrag,
@@ -18,7 +18,7 @@ export const MODES = [
   {
     id: 'bridge',
     name: 'Bridge the Gap',
-    goal: 'Span the gap so the crate rolls to the flag. Deck ends nail to the banks. Budget: 12 parts.',
+    goal: 'Span the gap so the crate rolls to the flag. Deck ends nail to the banks — one long beam spans it; overlap beams for a stronger deck. Budget: 12 parts.',
     budget: 12,
     winText: 'The crate crossed! Bridge holds!',
   },
@@ -32,7 +32,7 @@ export const MODES = [
   {
     id: 'tower',
     name: 'Reach the Star',
-    goal: 'Build up and touch the star. Budget: 24 parts. Wood is light — use it.',
+    goal: 'Build up and touch the star. Columns with rungs hold — a plain stack sags. Budget: 24 parts. Wood is light — use it.',
     budget: 24,
     winText: 'Star touched! What a tower!',
   },
@@ -73,8 +73,11 @@ export function weldBody(world, body, maxDist = 26) {
         if (op.fixed) continue;
         const d = Math.hypot(op.x - ep.x, op.y - ep.y);
         if (d < maxDist && d > 0.01) {
-          // Welds are bolted joints: stronger than the wood around them.
-          world.constraints.push(new Constraint(ep, op, 'rigid', 1, 0.22));
+          // Welds are bolted joints: stronger than the wood around them —
+          // unbreakable, so a deck holds together at its joints (v2: with
+          // the gap now a real hole, the ground no longer props the deck
+          // up; the wood links themselves still snap under strain).
+          world.constraints.push(new Constraint(ep, op, 'rigid', 1, 0));
           welds++;
           if (welds >= 2) break;
         }
@@ -112,6 +115,7 @@ export class Game {
     this.crate = null;
     this.towerBlocks = []; // blocks of the topple tower, for the win count
     this.star = { x: STAGE_W / 2, y: 150, r: 30, touched: false };
+    this.starTouchFrames = 0; // consecutive frames a slow part touches the star
     this.gap = { x0: 560, x1: 760 }; // the bridge gap in the ground
     this.demo = false; // a ?shot= scene is staged (frozen for the screenshot)
     this.reset(this.mode.id);
@@ -120,6 +124,9 @@ export class Game {
   reset(modeId) {
     this.mode = modeById(modeId);
     this.world = new World(STAGE_W, STAGE_H, GROUND_Y);
+    // Bridge mode has a real gap in the ground (the water floor is in
+    // physics.js); other modes have solid ground all the way across.
+    this.world.gap = this.mode.id === 'bridge' ? { ...this.gap } : null;
     this.scrap = 0;
     this.won = false;
     this.placed = [];
@@ -127,6 +134,7 @@ export class Game {
     this.crate = null;
     this.towerBlocks = [];
     this.star.touched = false;
+    this.starTouchFrames = 0;
     this.shake = 0;
     this.flash = 0;
     this.message = '';
@@ -297,6 +305,16 @@ export class Game {
   /** One fixed step of the simulation, plus challenge win checks. */
   step(dt) {
     this.world.wind = this.windLevel * 260;
+    // Balloons float (v2): a balloon particle gets lift 32x its own weight.
+    // A free balloon rises to the 4 px/step cap; a balloon roped to one wood
+    // block lifts it slowly; roped to a beam (or a 3-block tower) it cannot
+    // lift the load — the honest limit the balloon tip promises.
+    for (const b of this.world.bodies) {
+      if (b.kind !== 'balloon') continue;
+      for (const p of b.particles) {
+        if (!p.fixed) p.fy -= p.mass * GRAVITY * 32;
+      }
+    }
     // Bombs need their pre-step speed: the ground clamp eats it afterwards.
     const bombSpeed = new Map();
     for (const b of this.world.bodies) {
@@ -305,6 +323,15 @@ export class Game {
       bombSpeed.set(b.id, Math.hypot(p.x - p.px, p.y - p.py) / dt);
     }
     this.world.step(dt);
+    // Cap the balloon rise speed so a free balloon does not rocket away:
+    // clamp the actual per-step displacement (the lift re-applies every
+    // step, so clamping only the inherited velocity would not hold).
+    for (const b of this.world.bodies) {
+      if (b.kind !== 'balloon') continue;
+      for (const p of b.particles) {
+        if (p.y - p.py < -4) p.y = p.py - 4;
+      }
+    }
     // Bombs go off on a hard hit.
     for (const b of [...this.world.bodies]) {
       if (b.kind !== 'bomb' || b.dead) continue;
@@ -335,7 +362,9 @@ export class Game {
     if (this.won) return;
     if (this.mode.id === 'bridge' && this.crate && !this.crate.dead) {
       const c = this.crate.particles[2];
-      if (c.x > 830 && c.y > GROUND_Y - 120) {
+      // The crate must LAND on the right bank (corner near the ground): a
+      // crate catapulted or lobbed over the gap no longer counts (v2).
+      if (c.x > 830 && c.y > GROUND_Y - 40) {
         this.win('bridge');
       } else if (c.y > GROUND_Y + 40 || c.x < 0) {
         // The crate fell in the gap: let the player rebuild and try again.
@@ -356,17 +385,29 @@ export class Game {
       if (down >= 8) this.win('topple');
     }
     if (this.mode.id === 'tower' && !this.star.touched) {
-      // The star counts only when touched by a nearly still part: a tower
-      // that falls THROUGH the star on its way down does not count.
+      // The star counts only when touched by a nearly still part for 30
+      // frames in a row (~0.5 s): a tower that falls THROUGH the star on
+      // its way down sweeps the zone while still slow, but exits it within
+      // a few dozen frames; a genuinely resting tower top stays (v2).
+      let touching = false;
       for (const b of this.world.bodies) {
         for (const p of b.particles) {
           const speed = Math.hypot(p.x - p.px, p.y - p.py);
           if (speed < 4 && Math.hypot(p.x - this.star.x, p.y - this.star.y) < this.star.r + 12) {
-            this.star.touched = true;
-            this.win('tower');
-            return;
+            touching = true;
+            break;
           }
         }
+        if (touching) break;
+      }
+      if (touching) {
+        this.starTouchFrames++;
+        if (this.starTouchFrames >= 30) {
+          this.star.touched = true;
+          this.win('tower');
+        }
+      } else {
+        this.starTouchFrames = 0;
       }
     }
   }
@@ -437,12 +478,15 @@ export function demoCover(game) {
   const balloon = buildBalloon(560, 300, 22);
   balloon.spawnedBy = 'demo';
   addBodyWelded(w, balloon);
-  const rope = buildRope(560, 322, 560, 420, 5);
+  // A single wood block for the balloon to lift: light enough for one
+  // balloon (a beam is not — see the balloon tip). Added before the rope
+  // so the rope's bottom end welds to the block's centre particle.
+  const liftBlock = buildBlock(560, 450, 56, 50, 'wood');
+  liftBlock.spawnedBy = 'demo';
+  addBodyWelded(w, liftBlock);
+  const rope = buildRope(560, 325, 560, 438, 5);
   rope.spawnedBy = 'demo';
   addBodyWelded(w, rope);
-  const plank = buildBeam(500, 430, 620, 430, 'wood', 10);
-  plank.spawnedBy = 'demo';
-  addBodyWelded(w, plank);
   const wrecker = buildWrecker(880, 120, 700, 300, 26);
   wrecker.spawnedBy = 'demo';
   // Give the ball a swing so it is mid-flight in the shot (~420 px/s).
@@ -462,16 +506,16 @@ export function demoBridge(game) {
   game.reset('bridge');
   const w = game.world;
   const rng = seededRandom(77);
-  // A flat deck of five beams, level with the grass (top ~666) so the
-  // crate's wheels roll straight on. Its ends nail to the banks, so the
-  // crate cannot shove the deck into the water.
-  for (let i = 0; i < 5; i++) {
-    const x0 = 540 + i * 44;
-    const deck = buildBeam(x0, GROUND_Y + 4, x0 + 44, GROUND_Y + 4, 'wood', 11);
-    deck.spawnedBy = 'demo';
-    addBodyWelded(w, deck);
-    game.nailToGround(deck);
-  }
+  // One long beam spans the gap (v2): its ends nail to the banks, so the
+  // crate cannot shove the deck into the water. A single beam reads as a
+  // flat deck and holds — a row of short pin-jointed beams sags and snaps
+  // now that the gap is a real hole (v1's deck only stood on invisible
+  // ground). The beam's dense particles (see parts.js) let the wheels
+  // roll smoothly across its whole length.
+  const deck = buildBeam(540, GROUND_Y - 2, 760, GROUND_Y - 2, 'wood', 11);
+  deck.spawnedBy = 'demo';
+  addBodyWelded(w, deck);
+  game.nailToGround(deck);
   // The crate starts on the left bank (like a real player sends it) and
   // rolls onto the deck, so the shot catches it mid-crossing.
   const crate = buildCrate(480, GROUND_Y - 60);
@@ -479,13 +523,16 @@ export function demoBridge(game) {
   w.addBody(crate);
   game.crate = crate;
   game.crateSent = true;
-  const balloon = buildBalloon(980, 240, 20);
+  const balloon = buildBalloon(980, 430, 20);
   balloon.spawnedBy = 'demo';
   addBodyWelded(w, balloon);
   const ball = buildBall(300 + rng() * 80, 260, 15);
   ball.spawnedBy = 'demo';
   addBodyWelded(w, ball);
-  runSteps(game, 110);
+  // Freeze early (v2): at ~23 steps the crate is caught mid-span, on the
+  // deck, centre-frame — not already crossed and half off-screen. (The
+  // crate rolls ~20 px/step, so the mid-span frame is step ~22, not ~62.)
+  runSteps(game, 23);
 }
 
 /** A tower mid-collapse: blocks flying, dust everywhere, keg just blown. */
@@ -502,11 +549,16 @@ export function demoCollapse(game) {
   const keg = buildBomb(960, GROUND_Y - 120, 15);
   keg.spawnedBy = 'demo';
   w.addBody(keg);
-  runSteps(game, 48);
+  runSteps(game, 20);
   // The keg goes off right as the shot is taken; blocks are still mid-air.
   w.explode(960, GROUND_Y - 120, 250, 1200);
+  // The keg is spent: remove it so the shot never shows an unexploded keg
+  // sitting in the blast site (v2).
+  w.removeBody(keg);
   game.shake = 12;
-  runSteps(game, 42);
+  // Freeze early (v2): ~16 steps after the blast the blocks are still
+  // airborne and the dust is still up — not settled rubble.
+  runSteps(game, 16);
   // The tower blocks are the challenge's own; the blast threw them.
   void w;
 }
@@ -516,8 +568,9 @@ export function demoBuild(game) {
   game.reset('tower');
   const w = game.world;
   const rng = seededRandom(4242);
-  // A half-finished tower: three floors done, the fourth mid-air.
-  for (let row = 0; row < 3; row++) {
+  // A half-finished tower: four floors done (v2: one more than v1, so the
+  // top reaches visibly closer to the star), the next beam mid-air.
+  for (let row = 0; row < 4; row++) {
     const y = GROUND_Y - 50 - row * 56;
     for (const dx of [-62, 0, 62]) {
       const b = buildBlock(640 + dx, y, 56, 50, 'wood');
@@ -538,10 +591,21 @@ export function demoBuild(game) {
   const wheel = buildWheel(470, GROUND_Y - 24, 22);
   wheel.spawnedBy = 'demo';
   addBodyWelded(w, wheel);
-  const balloon = buildBalloon(950, 260, 22);
+  const balloon = buildBalloon(950, 430, 22);
   balloon.spawnedBy = 'demo';
   addBodyWelded(w, balloon);
-  const spring = buildSpring(980, 320, 1060, 420);
+  // The balloon lifts a single spare wood block on a rope (v2): the shot
+  // shows a block being carried up mid-air. Block first, so the rope's
+  // bottom end welds to the block's centre particle.
+  const liftBlock = buildBlock(950, 525, 56, 50, 'wood');
+  liftBlock.spawnedBy = 'demo';
+  addBodyWelded(w, liftBlock);
+  const liftRope = buildRope(950, 455, 950, 513, 5);
+  liftRope.spawnedBy = 'demo';
+  addBodyWelded(w, liftRope);
+  // The spring stands upright against the tower (v2), welded at its top to
+  // the starter block's corner, instead of lying on the ground.
+  const spring = buildSpring(715, GROUND_Y, 715, GROUND_Y - 46);
   spring.spawnedBy = 'demo';
   addBodyWelded(w, spring);
   const ball = buildBall(200 + rng() * 60, 300, 15);
